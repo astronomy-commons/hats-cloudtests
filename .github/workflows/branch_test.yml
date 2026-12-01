@@ -1,0 +1,82 @@
+# This workflow will run unit tests against the full matrix of versions and clouds,
+# using the provided upstream branches.
+# This is to be used in development scenarios where you would like to quickly
+# determine the cloud-viability of your upstream changes.
+
+name: Branch Test
+
+on:
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
+    inputs:
+      hats_branch:
+        description: 'Branch for hats repo'
+        required: true
+        type: string
+        default: 'main'
+      lsdb_branch:
+        description: 'Branch for LSDB repo'
+        required: true
+        type: string
+        default: 'main'
+      hats_import_branch:
+        description: 'Branch for hats-import repo'
+        required: true
+        type: string
+        default: 'main'
+
+permissions: {}
+
+jobs:
+  build:
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13', '3.14']
+        # Issue #154
+        # cloud: ['local_s3', 'anon_s3', 'local_gcs', 'http']
+        cloud: ['local_s3', 'anon_s3', 'http']
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install uv
+      uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        uv pip install --system -e .[dev]
+        uv pip install --system git+https://github.com/astronomy-commons/hats.git@${{ inputs.hats_branch }} git+https://github.com/astronomy-commons/hats-import.git@${{ inputs.hats_import_branch }} git+https://github.com/astronomy-commons/lsdb.git@${{ inputs.lsdb_branch }}
+
+    - name: List dependencies
+      run: |
+        pip list
+    - name: Run local s3 with pytest
+      if: matrix.cloud == 'local_s3'
+      run: |
+        python -m pytest -o log_cli=true -vv tests --cloud local_s3
+    - name: Run local http with pytest
+      if: matrix.cloud == 'http'
+      run: |
+        python -m pytest -o log_cli=true -vv tests --cloud http
+    - name: Setup GCS emulator
+      if: matrix.cloud == 'local_gcs'
+      uses: fsouza/fake-gcs-action@main
+      with:
+        version: "1.37.2"
+        data: tests/cloud
+        public-host: "0.0.0.0:4443"
+        external-url: "http://localhost:4443"
+        scheme: http
+    - name: Run local GCS (google cloud) with pytest
+      if: matrix.cloud == 'local_gcs'
+      run: |
+        python -m pytest -o log_cli=true -vv tests --cloud local_gcs   
